@@ -87,6 +87,10 @@ export function useGroupWebRtcCall({
   }
   async function capture(group: Group) {
     const local = await navigator.mediaDevices.getUserMedia({ audio: microphone, video: group.mediaType === "video" ? camera("user") : false });
+    if(groupRef.current !== group) {
+      local.getTracks().forEach(track=>track.stop());
+      throw new Error("Call ended");
+    }
     group.local = local;
     setLocalStream(local);
     if (group.mediaType === "video") change({ isCameraOff: false });
@@ -121,7 +125,7 @@ export function useGroupWebRtcCall({
       group.joined = true;
       socket.emit("group_call_join", { callId: group.id });
     } catch (error) {
-      finish(captureError(error));
+      if(groupRef.current===group) finish(captureError(error));
     }
   }
   async function startCall({ conversation, title, mediaType }: { conversation: ConversationSummary; title: string; mediaType: CallMediaType }): Promise<string | null> {
@@ -138,7 +142,7 @@ export function useGroupWebRtcCall({
       change({ statusText: "Calling…" });
       return null;
     } catch (error) {
-      finish(captureError(error), false);
+      if(groupRef.current===group) finish(captureError(error), false);
       return captureError(error);
     }
   }

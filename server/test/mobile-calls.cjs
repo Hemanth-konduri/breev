@@ -6,6 +6,12 @@ const { io: connect } = require("../../client/node_modules/socket.io-client");
 
 test("presence and call routing across a phone and laptop", {timeout: 30000}, async t => {
   process.env.DATABASE_URL = "postgres://localhost:1/unused";
+  const pushes = [];
+  t.mock.method(require("../dist/services/fcm"),"sendIncomingCallPush",async data=>{
+    pushes.push(data);
+    return data.callId.startsWith("wake");
+  });
+  const {checkRing} = require("../dist/services/ringing");
   const db = require("../dist/db");
   const records = [];
   t.mock.method(require("../dist/services/callHistory"), "saveCall", async row => { records.push(row); });
@@ -98,6 +104,39 @@ test("presence and call routing across a phone and laptop", {timeout: 30000}, as
   const missed = once(caller,"call_history");
   caller.emit("call_offer",{...call,callId:"second",mediaType:"video",sdp:{type:"offer",sdp:"offer"}});
   assert.equal((await missed)[0].outcome,"missed");
+  const wake = id => caller.emit("call_offer",{...call,callId:id,mediaType:"audio",sdp:{type:"offer",sdp:"offer"}});
+  async function ticket(id) {
+    wake(id);
+    for(let i=0;i<100;i++){
+      const found=pushes.find(p=>p.callId===id);
+      if(found)return found.ticket;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    assert.fail("Missing push");
+  }
+  const first = await ticket("wake-decline");
+  assert.ok(checkRing(first,false)>0);
+  const declined = once(caller,"call_end");
+  checkRing(first,true);
+  assert.equal((await declined)[0].reason,"declined");
+  assert.equal(checkRing(first,false),0);
+  const late = await ticket("wake-late");
+  const history=once(caller,"call_history");
+  caller.emit("call_end",{callId:"wake-late",targetUserId:call.targetUserId});
+  await history;
+  assert.equal(checkRing(late,false),0);
+  assert.ok(pushes.some(p=>p.cancel && p.callId==="wake-late"));
+  const live = await ticket("wake-answer");
+  const cold=connect("http://127.0.0.1:"+http.address().port,{forceNew:true,auth:{token:call.targetUserId},transports:["websocket"]});
+  clients.push(cold);
+  assert.equal((await once(cold,"call_offer"))[0].callId,"wake-answer");
+  const accepted=once(caller,"call_answer");
+  cold.emit("call_answer",{callId:"wake-answer",targetUserId:"caller",sdp:{type:"answer",sdp:"answer"}});
+  await accepted;
+  assert.equal(checkRing(live,false),0);
+  const done=once(caller,"call_end");
+  cold.disconnect();
+  await done;
   const again = await device(call.targetUserId);
   const incoming = once(again,"call_offer");
   caller.emit("call_offer",{...call,callId:"third",mediaType:"video",sdp:{type:"offer",sdp:"offer"}});
@@ -109,5 +148,5 @@ test("presence and call routing across a phone and laptop", {timeout: 30000}, as
   assert.equal(received.outcome,"declined");
   assert.equal(received.mediaType,"video");
   assert.equal(received.seconds,0);
-  assert.equal(records.length,3);
+  assert.equal(records.length,6);
 });

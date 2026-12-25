@@ -165,6 +165,9 @@ export async function sendIncomingCallPush(params: {
   callerName: string;
   mediaType: "audio" | "video";
   groupCall?: boolean;
+  ticket?: string;
+  expires?: string;
+  cancel?: boolean;
 }): Promise<boolean> {
   const account = getServiceAccount();
   if (!account) return false;
@@ -172,59 +175,32 @@ export async function sendIncomingCallPush(params: {
   const tokens = await getPushTokensForUser(params.userId);
   if (tokens.length === 0) return false;
 
-  const accessToken = await getAccessToken(account);
+  const accessToken = await getAccessToken(account).catch(() => null);
   if (!accessToken) return false;
 
   const endpoint = `https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`;
-  const kindLabel = params.mediaType === "video" ? "video call" : "voice call";
-
-  let sentAny = false;
-  for (const token of tokens) {
+  const results = await Promise.all(tokens.map(async token => {
     try {
+      const data = {
+        type: params.cancel ? "cancel_call" : "incoming_call",
+        callId: params.callId, conversationId: params.conversationId,
+        callerName: params.callerName, mediaType: params.mediaType,
+        groupCall: String(!!params.groupCall), ticket: params.ticket, expires: params.expires,
+      };
       const res = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          message: {
-            token,
-            notification: {
-              title: params.callerName,
-              body: `Incoming ${kindLabel} — tap to answer`,
-            },
-            data: {
-              type: "incoming_call",
-              callId: params.callId,
-              conversationId: params.conversationId,
-              callerName: params.callerName,
-              mediaType: params.mediaType,
-              groupCall: params.groupCall ? "true" : "false",
-            },
-            android: {
-              priority: "HIGH",
-              ttl: "45s",
-              notification: {
-                channel_id: "breev_calls",
-                default_sound: true,
-                default_vibrate_timings: true,
-              },
-            },
-          },
-        }),
-        signal: AbortSignal.timeout(8000),
+        method:"POST",
+        headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json"},
+        body:JSON.stringify({message:{token,data,android:{priority:"HIGH",ttl:"45s"}}}),
+        signal:AbortSignal.timeout(8000),
       });
-      if (res.ok) {
-        sentAny = true;
-      } else if (res.status === 404 || res.status === 400) {
-        await deletePushToken(params.userId, token).catch(() => undefined);
+      if (!res.ok) {
+        console.warn("Call push rejected",res.status);
+        if(res.status===404) await deletePushToken(params.userId,token);
       }
-    } catch {
-      // Ignore individual token network errors
-    }
-  }
-  return sentAny;
+      return res.ok;
+    } catch { return false; }
+  }));
+  return results.some(Boolean);
 }
 
 export async function sendNewMessagePush(params: {
@@ -237,7 +213,7 @@ export async function sendNewMessagePush(params: {
   if (!account) return false;
   const tokens = await getPushTokensForUser(params.userId);
   if (!tokens.length) return false;
-  const accessToken = await getAccessToken(account);
+  const accessToken = await getAccessToken(account).catch(() => null);
   if (!accessToken) return false;
   const endpoint = `https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`;
   let sentAny = false;

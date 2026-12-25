@@ -1,3 +1,5 @@
+import { Capacitor, registerPlugin } from "@capacitor/core";
+const nativeCalls = registerPlugin<{consume(options:{id:string}):Promise<{answer?:boolean}>}>("CallActions");
 import { callItem } from "./chat/CallHistory";
 import type { CallRecord } from "../types/chat";
 import { useChatWrites, useWriteQueue } from "../hooks/useChatWrites";
@@ -1003,6 +1005,25 @@ export function ChatWorkspace({
     socket,
     isPreview,
   });
+
+  const incoming = rtcCall.call.phase === "incoming" ? rtcCall :
+    groupRtcCall.call.phase === "incoming" ? groupRtcCall : null;
+  const incomingId = incoming?.call.callId;
+  useEffect(() => {
+    if (!incoming || !incomingId || Capacitor.getPlatform() !== "android") return;
+    let active = true;
+    const check = async () => {
+      const result = await nativeCalls.consume({id:incomingId}).catch(()=>null);
+      if (active && result?.answer && !document.hidden) {
+        active = false;
+        void incoming.acceptCall();
+      }
+    };
+    const poll = () => { if (!document.hidden && active) void check(); };
+    poll();
+    const timer = window.setInterval(poll,500);
+    return () => { active=false; clearInterval(timer); };
+  },[incomingId]);
 
   usePushNotifications({
     enabled: !isPreview && Boolean(accessToken),

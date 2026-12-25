@@ -1,9 +1,15 @@
+import { checkRing } from "../services/ringing";
 import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { requireAuth } from "../middleware/auth";
 import { deletePushToken, savePushToken } from "../services/fcm";
 
 const pushRouter = Router();
+// A random single-recipient capability is available before the WebView logs in.
+pushRouter.post("/ring", (req,res)=>{
+  const remaining = checkRing(req.body?.ticket,req.body?.decline===true);
+  res.set("Cache-Control","no-store").status(remaining ? 200 : 410).json({remaining});
+});
 pushRouter.use(requireAuth);
 
 const tokenSchema = z.object({
