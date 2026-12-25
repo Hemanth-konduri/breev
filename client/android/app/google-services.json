@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "179517352323",
+    "project_id": "breev-chat",
+    "storage_bucket": "breev-chat.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:179517352323:android:53c51c236d10ffca61eeb6",
+        "android_client_info": {
+          "package_name": "app.breev.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAzyr7KPK33ZEegM2JzKzBohN19gDFO6BE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

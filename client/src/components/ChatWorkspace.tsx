@@ -5,7 +5,9 @@ import { refreshAuthSession } from "../lib/api";
 import { Bree } from "./bree/Bree";
 import { CallOverlay } from "./chat/CallOverlay";
 import { SafetyNumberModal } from "./SafetyNumberModal";
+import { usePushNotifications } from "../hooks/usePushNotifications";
 import { useWebRtcCall } from "../hooks/useWebRtcCall";
+import { useGroupWebRtcCall } from "../hooks/useGroupWebRtcCall";
 import {lazy,startTransition,Suspense} from "react";
 import {useLetters} from "./letters/useLetters";
 import { ThemeProvider, ConversationSurface } from "./themes/ThemeProvider";
@@ -996,6 +998,15 @@ export function ChatWorkspace({
     isPreview,
     avatarMap,
   });
+  const groupRtcCall = useGroupWebRtcCall({
+    currentUser,
+    socket,
+    isPreview,
+  });
+
+  usePushNotifications({
+    enabled: !isPreview && Boolean(accessToken),
+  });
 
   const presenceMap = useMemo(() => {
     const map: Record<string, { isOnline: boolean; subtitle?: string }> = {};
@@ -1624,6 +1635,13 @@ export function ChatWorkspace({
                 mediaType,
               })
             }
+            onStartGroupCall={(mediaType) =>
+              groupRtcCall.startCall({
+                conversation: activeConversation,
+                title: getConversationTitle(activeConversation),
+                mediaType,
+              })
+            }
             onReportPeer={
               activeConversation.type === "direct" && activeConversation.peer
                 ? () =>
@@ -1844,6 +1862,20 @@ export function ChatWorkspace({
         onToggleMute={rtcCall.toggleMute}
         onToggleCamera={rtcCall.toggleCamera}
         onFlipCamera={() => void rtcCall.flipCamera()}
+      />
+      <CallOverlay
+        call={groupRtcCall.call}
+        localStream={groupRtcCall.localStream}
+        remoteStream={groupRtcCall.remoteStream}
+        elapsedSeconds={groupRtcCall.elapsedSeconds}
+        onAccept={() => void groupRtcCall.acceptCall()}
+        onReaction={groupRtcCall.react}
+        onReport={() => undefined}
+        onDecline={groupRtcCall.declineCall}
+        onEnd={groupRtcCall.endCall}
+        onToggleMute={groupRtcCall.toggleMute}
+        onToggleCamera={groupRtcCall.toggleCamera}
+        onFlipCamera={() => void groupRtcCall.flipCamera()}
       />
     </>
   );

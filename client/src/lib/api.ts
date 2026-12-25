@@ -894,3 +894,20 @@ export function submitReport(payload: {
     }
   );
 }
+
+export function registerPushToken(
+  token: string,
+  platform: "android" | "ios" | "web" = "android"
+) {
+  return apiFetch<{ ok: boolean }>("/api/push/token", {
+    method: "POST",
+    body: JSON.stringify({ token, platform }),
+  });
+}
+
+export function unregisterPushToken(token: string) {
+  return apiFetch<{ ok: boolean }>("/api/push/token", {
+    method: "DELETE",
+    body: JSON.stringify({ token }),
+  });
+}

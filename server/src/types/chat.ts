@@ -146,6 +146,41 @@ export interface ServerToClientEvents {
     callId: string;
     reason: "offline" | "blocked" | "not_member" | "busy" | "limited";
   }) => void;
+  group_call_invite: (payload: {
+    callId: string;
+    conversationId: string;
+    fromUserId: string;
+    callerName: string;
+    callerUsername?: string;
+    mediaType: CallMediaType;
+  }) => void;
+  group_call_peers: (payload: {
+    callId: string;
+    peers: Array<{ userId: string; username: string; displayName: string }>;
+  }) => void;
+  group_call_peer_joined: (payload: {
+    callId: string;
+    userId: string;
+    username: string;
+    displayName: string;
+  }) => void;
+  group_call_peer_left: (payload: { callId: string; userId: string }) => void;
+  group_call_offer: (payload: {
+    callId: string;
+    fromUserId: string;
+    sdp: RTCSessionDescriptionInit;
+  }) => void;
+  group_call_answer: (payload: {
+    callId: string;
+    fromUserId: string;
+    sdp: RTCSessionDescriptionInit;
+  }) => void;
+  group_call_ice: (payload: {
+    callId: string;
+    fromUserId: string;
+    candidate: RTCIceCandidateInit;
+  }) => void;
+  group_call_end: (payload: { callId: string; fromUserId: string }) => void;
 }
 
 export interface ClientToServerEvents {
@@ -183,6 +218,29 @@ export interface ClientToServerEvents {
     targetUserId: string;
     reason?: CallEndReason;
   }) => void;
+  group_call_start: (payload: {
+    callId: string;
+    conversationId: string;
+    mediaType: CallMediaType;
+  }) => void;
+  group_call_join: (payload: { callId: string }) => void;
+  group_call_leave: (payload: { callId: string }) => void;
+  group_call_offer: (payload: {
+    callId: string;
+    targetUserId: string;
+    sdp: RTCSessionDescriptionInit;
+  }) => void;
+  group_call_answer: (payload: {
+    callId: string;
+    targetUserId: string;
+    sdp: RTCSessionDescriptionInit;
+  }) => void;
+  group_call_ice: (payload: {
+    callId: string;
+    targetUserId: string;
+    candidate: RTCIceCandidateInit;
+  }) => void;
+  group_call_end: (payload: { callId: string }) => void;
 }
 
 export interface InterServerEvents {

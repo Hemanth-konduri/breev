@@ -171,7 +171,12 @@ async function deliver(message: { to: string; subject: string; text: string; htm
         signal: AbortSignal.timeout(12000),
       });
       if (!response.ok) {
-        console.error("Email provider rejected delivery", { provider: "brevo", status: response.status });
+        const errBody = (await response.json().catch(() => ({}))) as { code?: string };
+        console.error("Email provider rejected delivery", {
+          provider: "brevo",
+          status: response.status,
+          code: errBody.code,
+        });
         throw new EmailDeliveryError("Email delivery failed. Please try again later.");
       }
       return;

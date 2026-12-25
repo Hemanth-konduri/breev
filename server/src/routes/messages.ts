@@ -31,6 +31,7 @@ import {
   isBlockedEitherWay,
 } from "../services/privacy";
 import { getSocketServer } from "../sockets/hub";
+import { sendNewMessagePush } from "../services/fcm";
 import { isUserOnline } from "../sockets/presence";
 import type { EncryptedMessagePayload } from "../types/chat";
 
@@ -498,6 +499,14 @@ messagesRouter.post("/", async (req: Request, res: Response) => {
       for (const member of members) {
         if (member.userId !== userId) {
           void recordUserAnalytics(member.userId, { messagesReceived: 1 });
+          if (!isUserOnline(member.userId)) {
+            void sendNewMessagePush({
+              userId: member.userId,
+              senderName: senderUser.displayName,
+              conversationId: inserted.conversationId,
+              messageId: inserted.id,
+            });
+          }
         }
       }
     }

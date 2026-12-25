@@ -14,6 +14,7 @@ import healthRouter from "./routes/health";
 import keysRouter from "./routes/keys";
 import mediaRouter from "./routes/media";
 import messagesRouter from "./routes/messages";
+import pushRouter from "./routes/push";
 import reportsRouter from "./routes/reports";
 import settingsRouter from "./routes/settings";
 import storiesRouter from "./routes/stories";
@@ -51,6 +52,7 @@ export function createApp() {
   app.use("/api/settings", settingsRouter);
   app.use("/api/conversations", conversationsRouter);
   app.use("/api/messages", messagesRouter);
+  app.use("/api/push", pushRouter);
   app.use("/api/media", mediaRouter);
   app.use("/api/stories", storiesRouter);
   app.use("/api/channels", channelsRouter);

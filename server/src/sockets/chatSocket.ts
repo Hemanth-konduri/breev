@@ -14,6 +14,7 @@ import {
   messageRecipients,
   presence,
 } from "../db/schema";
+import { sendIncomingCallPush } from "../services/fcm";
 import { canViewSetting, getUserPrivacySettings } from "../services/privacy";
 import { verifyAccessToken } from "../utils/crypto";
 import { onCallBlock, setSocketServer, type TypedSocketServer } from "./hub";
@@ -133,6 +134,21 @@ const iceSchema = z.object({
   candidate:z.string().max(2048), sdpMid:z.string().max(64).nullish(),
   sdpMLineIndex:z.number().int().min(0).max(32).nullish(), usernameFragment:z.string().max(256).nullish(),
 });
+const groupCallSchema = z.object({
+  callId: callIdSchema,
+  conversationId: z.string().uuid(),
+  mediaType: z.enum(["audio", "video"]),
+});
+const groupSignalSchema = z.object({
+  callId: callIdSchema,
+  targetUserId: z.string().uuid(),
+  sdp: z.object({ type: z.enum(["offer", "answer"]), sdp }),
+});
+const groupIceSchema = z.object({
+  callId: callIdSchema,
+  targetUserId: z.string().uuid(),
+  candidate: iceSchema,
+});
 
 export function registerChatHandlers(io: TypedSocketServer) {
   setSocketServer(io);
@@ -146,6 +162,15 @@ export function registerChatHandlers(io: TypedSocketServer) {
     answered?: string;
     conversationId: string;
     mediaType: CallRecord["mediaType"];
+    pendingOffer?: {
+      callId: string;
+      conversationId: string;
+      fromUserId: string;
+      callerName: string;
+      callerUsername: string;
+      mediaType: CallRecord["mediaType"];
+      sdp: { type: "offer"; sdp: string };
+    };
     eligible?: boolean;
     lifetime?: number;
     connectedAt?: number;
@@ -156,6 +181,20 @@ export function registerChatHandlers(io: TypedSocketServer) {
     timer: NodeJS.Timeout;
   };
   const calls = new Map<string, Call>();
+  type GroupCall = {
+    id: string;
+    conversationId: string;
+    caller: string;
+    callerName: string;
+    callerUsername: string;
+    mediaType: CallRecord["mediaType"];
+    invited: Set<string>;
+    participants: Set<string>;
+    sockets: Map<string, Set<string>>;
+    timer: NodeJS.Timeout;
+  };
+  const groupCalls = new Map<string, GroupCall>();
+  const GROUP_CALL_MAX_PARTICIPANTS = 8;
   const attempts = new Map<string, number>();
   onCallBlock((a,b) => {
     for (const call of calls.values()) {
@@ -243,6 +282,30 @@ export function registerChatHandlers(io: TypedSocketServer) {
     }
     void flushPendingDeliveries(io, userId);
 
+    // Deliver any pending incoming call waiting for this device to wake up from push notification.
+    for (const call of calls.values()) {
+      if (call.recipient === userId && call.pendingOffer && !call.answered) {
+        call.ringing.add(socket.id);
+        socket.emit("call_offer", call.pendingOffer);
+        for (const candidate of call.early) {
+          socket.emit("call_ice", { callId: call.id, fromUserId: call.caller, candidate });
+        }
+        call.early = [];
+      }
+    }
+    for (const group of groupCalls.values()) {
+      if (group.invited.has(userId) && !group.participants.has(userId)) {
+        socket.emit("group_call_invite", {
+          callId: group.id,
+          conversationId: group.conversationId,
+          fromUserId: group.caller,
+          callerName: group.callerName,
+          callerUsername: group.callerUsername,
+          mediaType: group.mediaType,
+        });
+      }
+    }
+
     console.log(`Socket connected: ${socket.id} (${username})`);
 
     socket.on("conversation_typing", async ({ conversationId, isTyping }) => {
@@ -288,7 +351,7 @@ export function registerChatHandlers(io: TypedSocketServer) {
       const id = payload.callId;
       if (calls.has(id) || payload.targetUserId === userId) return;
       const count = attempts.get(userId) ?? 0;
-      if (count >= 6) {
+      if (count >= 30) {
         socket.emit("call_unavailable", {callId:id, reason:"limited"});
         return;
       }
@@ -365,7 +428,39 @@ export function registerChatHandlers(io: TypedSocketServer) {
           socket.emit("call_unavailable", {callId:id, reason:"busy"});
           return;
         }
+        const offerPayload = {
+          callId: payload.callId,
+          conversationId: payload.conversationId,
+          fromUserId: userId,
+          callerName: callerInConv.name,
+          callerUsername: callerInConv.handle,
+          mediaType: payload.mediaType,
+          sdp: { type: "offer" as const, sdp: payload.sdp.sdp },
+        };
+
         if (!isUserOnline(payload.targetUserId)) {
+          const pushed = await sendIncomingCallPush({
+            userId: payload.targetUserId,
+            callId: payload.callId,
+            conversationId: payload.conversationId,
+            callerName: callerInConv.name,
+            mediaType: payload.mediaType,
+          });
+          if (calls.get(id) !== call) return;
+          if (pushed) {
+            call.pendingOffer = offerPayload;
+            // If the socket connected while FCM request was in flight, ring it immediately.
+            const liveRoom = io.sockets.adapter.rooms.get("user:" + call.recipient);
+            if (liveRoom?.size) {
+              call.ringing = new Set(liveRoom);
+              io.to([...call.ringing]).emit("call_offer", offerPayload);
+              for (const candidate of call.early) {
+                io.to([...call.ringing]).emit("call_ice", { callId: id, fromUserId: userId, candidate });
+              }
+              call.early = [];
+            }
+            return;
+          }
           record(call,"missed");
           remove(call);
           socket.emit("call_unavailable", {
@@ -375,15 +470,15 @@ export function registerChatHandlers(io: TypedSocketServer) {
           return;
         }
 
+        call.pendingOffer = offerPayload;
         call.ringing = new Set(io.sockets.adapter.rooms.get("user:" + call.recipient));
-        io.to([...call.ringing]).emit("call_offer", {
+        io.to([...call.ringing]).emit("call_offer", offerPayload);
+        void sendIncomingCallPush({
+          userId: payload.targetUserId,
           callId: payload.callId,
           conversationId: payload.conversationId,
-          fromUserId: userId,
           callerName: callerInConv.name,
-          callerUsername: callerInConv.handle,
           mediaType: payload.mediaType,
-          sdp: payload.sdp,
         });
         for (const candidate of call.early) {
           io.to([...call.ringing]).emit("call_ice", { callId: id, fromUserId: userId, candidate });
@@ -393,6 +488,143 @@ export function registerChatHandlers(io: TypedSocketServer) {
         if (calls.get(id) === call) finish(call, "");
         console.error("Call offer error:", err);
       }
+    });
+
+    socket.on("group_call_start", async (input) => {
+      const parsed = groupCallSchema.safeParse(input);
+      if (!parsed.success || groupCalls.has(parsed.data.callId)) return;
+      const payload = parsed.data;
+      try {
+        const members = await db
+          .select({ userId: conversationMembers.userId, name: users.displayName, handle: users.username })
+          .from(conversationMembers)
+          .innerJoin(users, eq(users.id, conversationMembers.userId))
+          .innerJoin(conversations, eq(conversations.id, conversationMembers.conversationId))
+          .where(and(
+            eq(conversationMembers.conversationId, payload.conversationId),
+            eq(conversations.type, "group"),
+            eq(users.isActive, true),
+            isNull(conversationMembers.leftAt),
+          ));
+        const caller = members.find((member) => member.userId === userId);
+        if (!caller || members.length > GROUP_CALL_MAX_PARTICIPANTS) {
+          socket.emit("call_unavailable", { callId: payload.callId, reason: "limited" });
+          return;
+        }
+        if ([...calls.values()].some((call) => call.caller === userId || call.recipient === userId) ||
+            [...groupCalls.values()].some((group) => group.participants.has(userId))) {
+          socket.emit("call_unavailable", { callId: payload.callId, reason: "busy" });
+          return;
+        }
+        const group: GroupCall = {
+          id: payload.callId,
+          conversationId: payload.conversationId,
+          caller: userId,
+          callerName: caller.name,
+          callerUsername: caller.handle,
+          mediaType: payload.mediaType,
+          invited: new Set(members.filter((member) => member.userId !== userId).map((member) => member.userId)),
+          participants: new Set([userId]),
+          sockets: new Map([[userId, new Set([socket.id])]]),
+          timer: setTimeout(() => {
+            for (const sockets of group.sockets.values()) io.to([...sockets]).emit("group_call_end", { callId: group.id, fromUserId: group.caller });
+            groupCalls.delete(group.id);
+          }, 60000),
+        };
+        groupCalls.set(group.id, group);
+        for (const member of members) {
+          if (member.userId === userId) continue;
+          const invite = {
+            callId: group.id,
+            conversationId: group.conversationId,
+            fromUserId: userId,
+            callerName: caller.name,
+            callerUsername: caller.handle,
+            mediaType: group.mediaType,
+          } as const;
+          io.to(`user:${member.userId}`).emit("group_call_invite", invite);
+          void sendIncomingCallPush({
+            userId: member.userId,
+            callId: group.id,
+            conversationId: group.conversationId,
+            callerName: caller.name,
+            mediaType: group.mediaType,
+            groupCall: true,
+          });
+        }
+      } catch (err) {
+        console.error("Group call start error:", err);
+      }
+    });
+
+    socket.on("group_call_join", async (input) => {
+      const parsed = z.object({ callId: callIdSchema }).safeParse(input);
+      if (!parsed.success) return;
+      const group = groupCalls.get(parsed.data.callId);
+      if (!group || !group.invited.has(userId) || group.participants.size >= GROUP_CALL_MAX_PARTICIPANTS) return;
+      if ([...groupCalls.values()].some((other) => other !== group && other.participants.has(userId))) return;
+      group.participants.add(userId);
+      group.sockets.set(userId, new Set([socket.id]));
+      const peers = await db
+        .select({ userId: users.id, username: users.username, displayName: users.displayName })
+        .from(users)
+        .where(inArray(users.id, [...group.participants].filter((id) => id !== userId)));
+      socket.emit("group_call_peers", { callId: group.id, peers });
+      const activeSockets = [...group.sockets.entries()]
+        .filter(([id]) => id !== userId)
+        .flatMap(([, sockets]) => [...sockets]);
+      io.to(activeSockets).emit("group_call_peer_joined", {
+        callId: group.id,
+        userId,
+        username,
+        displayName: username,
+      });
+    });
+
+    socket.on("group_call_offer", (input) => {
+      const parsed = groupSignalSchema.safeParse(input);
+      const group = parsed.success ? groupCalls.get(parsed.data.callId) : undefined;
+      if (!parsed.success || parsed.data.sdp.type !== "offer" || !group || !group.participants.has(userId) || !group.participants.has(parsed.data.targetUserId)) return;
+      io.to(`user:${parsed.data.targetUserId}`).emit("group_call_offer", { callId: group.id, fromUserId: userId, sdp: parsed.data.sdp });
+    });
+
+    socket.on("group_call_answer", (input) => {
+      const parsed = groupSignalSchema.safeParse(input);
+      const group = parsed.success ? groupCalls.get(parsed.data.callId) : undefined;
+      if (!parsed.success || parsed.data.sdp.type !== "answer" || !group || !group.participants.has(userId) || !group.participants.has(parsed.data.targetUserId)) return;
+      io.to(`user:${parsed.data.targetUserId}`).emit("group_call_answer", { callId: group.id, fromUserId: userId, sdp: parsed.data.sdp });
+    });
+
+    socket.on("group_call_ice", (input) => {
+      const parsed = groupIceSchema.safeParse(input);
+      const group = parsed.success ? groupCalls.get(parsed.data.callId) : undefined;
+      if (!parsed.success || !group || !group.participants.has(userId) || !group.participants.has(parsed.data.targetUserId)) return;
+      io.to(`user:${parsed.data.targetUserId}`).emit("group_call_ice", { callId: group.id, fromUserId: userId, candidate: parsed.data.candidate });
+    });
+
+    socket.on("group_call_leave", (input) => {
+      const parsed = z.object({ callId: callIdSchema }).safeParse(input);
+      const group = parsed.success ? groupCalls.get(parsed.data.callId) : undefined;
+      if (!group) return;
+      group.sockets.get(userId)?.delete(socket.id);
+      if (group.sockets.get(userId)?.size) return;
+      group.sockets.delete(userId);
+      if (!group.participants.delete(userId)) return;
+      io.to([...group.sockets.values()].flatMap((ids) => [...ids])).emit("group_call_peer_left", { callId: group.id, userId });
+      if (group.caller === userId || !group.participants.size) {
+        clearTimeout(group.timer);
+        for (const ids of group.sockets.values()) io.to([...ids]).emit("group_call_end", { callId: group.id, fromUserId: userId });
+        groupCalls.delete(group.id);
+      }
+    });
+
+    socket.on("group_call_end", (input) => {
+      const parsed = z.object({ callId: callIdSchema }).safeParse(input);
+      const group = parsed.success ? groupCalls.get(parsed.data.callId) : undefined;
+      if (!group || !group.participants.has(userId)) return;
+      clearTimeout(group.timer);
+      for (const ids of group.sockets.values()) io.to([...ids]).emit("group_call_end", { callId: group.id, fromUserId: userId });
+      groupCalls.delete(group.id);
     });
 
     socket.on("call_connected", payload => {
@@ -469,6 +701,21 @@ export function registerChatHandlers(io: TypedSocketServer) {
       for (const call of calls.values()) {
         if (call.source === socket.id || (call.ringing.delete(socket.id) && !call.ringing.size)) {
           finish(call, socket.id);
+        }
+      }
+      for (const group of groupCalls.values()) {
+        const sockets = group.sockets.get(userId);
+        if (!sockets?.has(socket.id)) continue;
+        sockets.delete(socket.id);
+        if (sockets.size) continue;
+        group.sockets.delete(userId);
+        group.participants.delete(userId);
+        const active = [...group.sockets.values()].flatMap((ids) => [...ids]);
+        io.to(active).emit("group_call_peer_left", { callId: group.id, userId });
+        if (group.caller === userId || !group.participants.size) {
+          clearTimeout(group.timer);
+          for (const ids of group.sockets.values()) io.to([...ids]).emit("group_call_end", { callId: group.id, fromUserId: userId });
+          groupCalls.delete(group.id);
         }
       }
       const wentOffline = markSocketOffline(userId, socket.id);

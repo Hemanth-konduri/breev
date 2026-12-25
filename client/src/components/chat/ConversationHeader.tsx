@@ -33,6 +33,7 @@ interface ConversationHeaderProps {
   onOpenGroupModal: () => void;
   onOpenKeys: () => void;
   onStartCall?: (mediaType: CallMediaType) => Promise<string | null> | string | null;
+  onStartGroupCall?: (mediaType: CallMediaType) => Promise<string | null> | string | null;
   onReportPeer?: () => void;
 }
 
@@ -51,6 +52,7 @@ export function ConversationHeader({
   onOpenGroupModal,
   onOpenKeys,
   onStartCall,
+  onStartGroupCall,
   onReportPeer,
 }: ConversationHeaderProps) {
   const themes=useChatTheme();
@@ -196,6 +198,22 @@ export function ConversationHeader({
                   >
                     {kind === "audio" ? <Phone size={16} /> : <Video size={16} />}
                     {kind === "audio" ? "Audio call" : "Video call"}
+                  </button>
+                ))}
+                {conversation.type === "group" && onStartGroupCall && (["audio", "video"] as const).map(kind => (
+                  <button
+                    key={kind}
+                    type="button"
+                    role="menuitem"
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-[#254b44] hover:bg-[#eff6f1]"
+                    onClick={async () => {
+                      setShowMoreMenu(false);
+                      const error = await onStartGroupCall(kind);
+                      if (error) setCallNotice(error);
+                    }}
+                  >
+                    {kind === "audio" ? <Phone size={16} /> : <Video size={16} />}
+                    {kind === "audio" ? "Group audio call" : "Group video call"}
                   </button>
                 ))}
                 <button type="button" className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[#254b44] hover:bg-[#eff6f1]"

@@ -1,0 +1,5 @@
+# Never commit Firebase Admin service account private keys
+*-firebase-adminsdk-*.json
+firebase-admin.json
+*.service-account.json
+client/android/local.properties
