@@ -154,6 +154,7 @@ export async function getPushTokensForUser(userId: string): Promise<string[]> {
       .map((row) => (typeof row.token === "string" ? row.token : ""))
       .filter(Boolean);
   } catch {
+    console.warn("Push token lookup failed");
     return [];
   }
 }
@@ -170,7 +171,7 @@ export async function sendIncomingCallPush(params: {
   cancel?: boolean;
 }): Promise<boolean> {
   const account = getServiceAccount();
-  if (!account) return false;
+  if (!account) { console.warn("Firebase service account missing or invalid"); return false; }
 
   const tokens = await getPushTokensForUser(params.userId);
   if (tokens.length === 0) return false;
@@ -190,12 +191,12 @@ export async function sendIncomingCallPush(params: {
       const res = await fetch(endpoint, {
         method:"POST",
         headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json"},
-        body:JSON.stringify({message:{token,data,android:{priority:"HIGH",ttl:"45s"}}}),
+        body:JSON.stringify({message:{token,data,android:{priority:"HIGH",ttl:"20s"}}}),
         signal:AbortSignal.timeout(8000),
       });
       if (!res.ok) {
         console.warn("Call push rejected",res.status);
-        if(res.status===404) await deletePushToken(params.userId,token);
+        if(await unregistered(res)) await deletePushToken(params.userId,token);
       }
       return res.ok;
     } catch { return false; }
@@ -210,7 +211,7 @@ export async function sendNewMessagePush(params: {
   messageId: string;
 }): Promise<boolean> {
   const account = getServiceAccount();
-  if (!account) return false;
+  if (!account) { console.warn("Firebase service account missing or invalid"); return false; }
   const tokens = await getPushTokensForUser(params.userId);
   if (!tokens.length) return false;
   const accessToken = await getAccessToken(account).catch(() => null);
@@ -240,7 +241,7 @@ export async function sendNewMessagePush(params: {
         signal: AbortSignal.timeout(8000),
       });
       if (res.ok) sentAny = true;
-      else if (res.status === 404 || res.status === 400) {
+      else if (await unregistered(res)) {
         await deletePushToken(params.userId, token).catch(() => undefined);
       }
     } catch {
@@ -248,4 +249,28 @@ export async function sendNewMessagePush(params: {
     }
   }
   return sentAny;
+}
+
+async function unregistered(res:Response) {
+  const body=await res.json().catch(()=>null);
+  const code=body?.error?.details?.find((d:{errorCode?:string})=>d.errorCode)?.errorCode;
+  console.warn("FCM rejection",res.status,code);
+  return code==="UNREGISTERED";
+}
+
+export async function testAndroid(userId:string,token:string) {
+  const account=getServiceAccount();
+  if(!account) return "Firebase credentials are missing or malformed on the server.";
+  if(account.project_id!=="breev-chat") return "Server Firebase project does not match Breev.";
+  if(!(await getPushTokensForUser(userId)).includes(token)) return "Phone registration missing. Reopen Breev.";
+  const auth=await getAccessToken(account).catch(()=>null);
+  if(!auth) return "Firebase sign-in failed. Check the server key and service account.";
+  const res=await fetch("https://fcm.googleapis.com/v1/projects/breev-chat/messages:send",{
+    method:"POST",headers:{Authorization:"Bearer "+auth,"Content-Type":"application/json"},
+    body:JSON.stringify({message:{token,data:{type:"breev_test"},android:{priority:"HIGH",ttl:"30s"}}}),
+    signal:AbortSignal.timeout(8000)
+  });
+  if(res.ok) return "Firebase accepted the test. Look for a Breev test alert on this phone.";
+  if(await unregistered(res)) return "Firebase says this phone registration expired.";
+  return res.status===403 ? "Firebase denied delivery. Check FCM API access and sender project." : "Firebase rejected the test ("+res.status+").";
 }

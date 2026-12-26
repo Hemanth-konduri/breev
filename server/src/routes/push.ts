@@ -1,3 +1,5 @@
+import { createRateLimiter } from "../middleware/rateLimit";
+import { testAndroid } from "../services/fcm";
 import { checkRing } from "../services/ringing";
 import { Router, Request, Response } from "express";
 import { z } from "zod";
@@ -45,6 +47,13 @@ pushRouter.delete("/token", async (req: Request, res: Response) => {
     console.error("Delete push token error:", err);
     res.status(500).json({ error: "Unable to delete push token" });
   }
+});
+
+pushRouter.post("/test",createRateLimiter({windowMs:60000,maxRequests:5,keyPrefix:"push-test"}),async(req,res)=>{
+  const input=tokenSchema.safeParse(req.body);
+  if(!input.success){res.sendStatus(400);return;}
+  try {res.json({result:await testAndroid(req.auth!.userId,input.data.token)});}
+  catch {res.status(503).json({error:"Firebase could not be reached."});}
 });
 
 export default pushRouter;

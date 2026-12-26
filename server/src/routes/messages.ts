@@ -97,6 +97,7 @@ async function getActiveMembers(conversationId: string) {
   return db
     .select({
       userId: conversationMembers.userId,
+      mutedUntil: conversationMembers.mutedUntil,
       role: conversationMembers.role,
       disappearSec: conversationMembers.disappearSec,
     })
@@ -499,7 +500,7 @@ messagesRouter.post("/", async (req: Request, res: Response) => {
       for (const member of members) {
         if (member.userId !== userId) {
           void recordUserAnalytics(member.userId, { messagesReceived: 1 });
-          if (!isUserOnline(member.userId)) {
+          if (recipientMap.has(member.userId) && (!member.mutedUntil || member.mutedUntil <= now)) {
             void sendNewMessagePush({
               userId: member.userId,
               senderName: senderUser.displayName,

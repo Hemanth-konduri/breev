@@ -40,23 +40,37 @@ public class Calls extends MessagingService {
             try(java.io.OutputStream out=c.getOutputStream()){
                 out.write(new JSONObject().put("ticket",ticket).put("decline",decline).toString().getBytes("UTF-8"));
             }
-            if(c.getResponseCode()!=200) return 0;
+            if(c.getResponseCode()==410) return 0;
+            if(c.getResponseCode()!=200) return -1;
             try(Scanner sc=new Scanner(c.getInputStream())){
                 return new JSONObject(sc.useDelimiter("\\A").next()).getInt("remaining");
             }
-        } catch(Exception e){return 0;}
+        } catch(Exception e){return -1;}
         finally {if(c!=null)c.disconnect();}
     }
 
     @Override public void onMessageReceived(RemoteMessage message) {
         Map<String,String> d=message.getData();
         String id=d.get("callId"), type=d.get("type");
+        if("breev_test".equals(type)){
+            getSystemService(NotificationManager.class).notify(42,new NotificationCompat.Builder(this,"breev_messages")
+                .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Breev test")
+                .setContentText("Firebase reached this phone.").setAutoCancel(true).build());
+            return;
+        }
         if(id==null){super.onMessageReceived(message);return;}
         if("cancel_call".equals(type)){dismiss(this,id);return;}
         if(!"incoming_call".equals(type))return;
         String ticket=d.get("ticket");
         long start=SystemClock.elapsedRealtime();
-        long remaining=check(ticket,false)-(SystemClock.elapsedRealtime()-start);
+        int live=check(ticket,false);
+        long remaining=live-(SystemClock.elapsedRealtime()-start);
+        // A transient network failure may still allow a fresh, short ring.
+        if(live<0 && ticket!=null){
+            long age=System.currentTimeMillis()-message.getSentTime();
+            if(age<0 || age>10000)return;
+            remaining=10000-age;
+        }
         if(remaining<500)return;
         NotificationManager manager=getSystemService(NotificationManager.class);
         if(Build.VERSION.SDK_INT>=26){

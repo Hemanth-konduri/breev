@@ -1,3 +1,5 @@
+import { testPush } from "../../../hooks/usePushNotifications";
+import { Capacitor } from "@capacitor/core";
 import { useChatTheme } from "../../themes/ThemeProvider";
 import { Palette } from "lucide-react";
 import {
@@ -482,6 +484,11 @@ export function SettingsPanel({
     return (
       <div className="flex h-full flex-col bg-white">
         {renderSubHeader("Notifications & Chats", { view: "main" })}
+        {Capacitor.getPlatform()==="android" && <button className="mx-5 my-2 rounded-xl bg-[#1A655C] p-3 text-white" onClick={async()=>{
+          setMessage("Checking this phone…");
+          try {setMessage(await testPush());}
+          catch {setMessage("Unable to run test. Check your connection and backend version.");}
+        }}>Test notifications on this phone</button>}
         <div className="flex-1 space-y-3 overflow-y-auto px-5 py-2 thin-scroll">
           <label className="flex items-center justify-between rounded-2xl border border-[#E7EDE9] p-4">
             <div>

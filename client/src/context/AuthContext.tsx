@@ -1,3 +1,4 @@
+import { clearDevicePush } from "../hooks/usePushNotifications";
 import { Capacitor } from "@capacitor/core";
 import { socket } from "../lib/socket";
 import type { Acceptance } from "../components/privacy/Consent";
@@ -133,6 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
+      await clearDevicePush();
       await logoutAccount();
     } finally {
       applyAuth(null);
