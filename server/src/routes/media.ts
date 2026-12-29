@@ -25,7 +25,7 @@ import { canViewSetting } from "../services/privacy";
 import { mediaStorage } from "../services/storage";
 
 const mediaRouter = Router();
-const MAX_MEDIA_BYTES = 104_857_600; // 100 MB (matches schema.sql constraint)
+const MAX_MEDIA_BYTES = 104_857_600; // 100 MB (matches the database constraint)
 
 mediaRouter.use(requireAuth);
 

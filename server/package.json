@@ -11,8 +11,7 @@
     "typecheck": "tsc --noEmit",
     "storage:usage": "tsx src/storageAdmin.ts",
     "storage:migrate": "tsx src/storageAdmin.ts --migrate",
-    "storage:verify": "tsx src/storageAdmin.ts --verify",
-    "db:setup": "tsx src/db/setup.ts"
+    "storage:verify": "tsx src/storageAdmin.ts --verify"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1193.0",

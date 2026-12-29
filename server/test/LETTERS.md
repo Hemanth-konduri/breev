@@ -1,6 +1,6 @@
 # Little Letters
 
-The authenticated API lives at `/api/letters`. New databases use the Little Letters section at the end of `schema.sql`. For existing databases, the worker checks for the tables on startup and can create them. With a restricted runtime database role, apply only the Little Letters section using the schema owner first. Give the app role access to the four new tables. A reverse proxy needs to pass JSON requests up to 38 MiB to the letters send endpoint for the 25 MiB attachment allowance.
+The authenticated API lives at `/api/letters`. Use the private database provisioning scripts to prepare the letter tables. A reverse proxy needs to pass JSON requests up to 38 MiB to the letters send endpoint for the 25 MiB attachment allowance.
 
 The server processes due deliveries at startup and every 15 seconds. Schedule times are stored as UTC instants. The recipient can see a time capsule cover before the unlock time. The body, files and recipient key are withheld until that time. The original author can see their own sent copy except for self-addressed letters.
 

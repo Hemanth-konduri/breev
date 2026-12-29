@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import dotenv from "dotenv";
 import path from "path";
 
@@ -5,11 +6,11 @@ dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 
 const nodeEnv = process.env.NODE_ENV || "development";
 const jwtAccessSecret =
-  process.env.JWT_ACCESS_SECRET || "dev-only-jwt-access-secret-change-me";
+  process.env.JWT_ACCESS_SECRET || randomBytes(32).toString("hex");
 const ipHashSalt =
-  process.env.IP_HASH_SALT || "dev-only-ip-hash-salt-change-me";
+  process.env.IP_HASH_SALT || randomBytes(32).toString("hex");
 const otpSecret =
-  process.env.OTP_SECRET || "dev-only-otp-hmac-secret-change-me";
+  process.env.OTP_SECRET || randomBytes(32).toString("hex");
 
 if (nodeEnv === "production" && !process.env.JWT_ACCESS_SECRET) {
   throw new Error("JWT_ACCESS_SECRET must be set in production");
